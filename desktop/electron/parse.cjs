@@ -12,7 +12,9 @@
 
 // ---------- 健康检查 ----------
 
-const HEALTH_STATES = { OK: "ok", MISS: "missing", PART: "partial", ERR: "error" };
+// N/A = 本版 MSIX 不再随包提供这组资源（26.1123 起没有 WSL 侧 codex / rg）。
+// 它既不是缺失也不是故障：不参与「几项完整」的计数，也不触发修复。
+const HEALTH_STATES = { OK: "ok", MISS: "missing", PART: "partial", ERR: "error", "N/A": "absent" };
 
 // 窗口探针没等到主窗口时，脚本会给出一个**有据可依**的判定，也可能明确说「判不出来」。
 // 这三个值是脚本侧的文本契约，由 CodexStoreUpdater.psm1 的 Get-CodexStartupDiagnosis 产生，
@@ -109,10 +111,12 @@ function parseHealth(stdout, exitCode) {
     // [OK   ] win-cli      C:\...\bin\8e5b6932251c2c1c
     // [MISS ] win-rg       C:\...  <- staging/repair leftovers: 2
     // 方括号内的状态符号是右对齐补空格的（"OK   " 共 5 字符），所以不能要求它无空格。
-    const component = trimmed.match(/^\[([^\]]{1,8})\]\s+(\S+)\s+(.*)$/);
+    // 路径可能为空：[N/A  ] wsl-cli 表示本版包不再提供这组资源，脚本没有目录可打印。
+    // 所以 detail 是可选的，不能要求名字后面一定还有内容。
+    const component = trimmed.match(/^\[([^\]]{1,8})\]\s+(\S+)(?:\s+(.*))?$/);
     if (component) {
       const symbol = component[1].trim().toUpperCase();
-      let detail = component[3].trim();
+      let detail = (component[3] || "").trim();
       let leftovers = 0;
       const note = detail.split(/\s*<-\s*/);
       if (note.length === 2) {

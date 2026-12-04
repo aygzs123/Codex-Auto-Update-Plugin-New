@@ -8,11 +8,16 @@ Purpose
     component states are reported as facts — they are never used to infer why a
     main window did or did not appear.
 
-    It inspects the five relocated bundle directories under
+    It inspects the relocated bundle directories under
       %LOCALAPPDATA%\OpenAI\Codex   (bin, runtimes\cua_node)
       %USERPROFILE%\.codex\bin\wsl  (bin\wsl)
     plus leftover .staging-* / .repair-* dirs and the bundled-plugins
     materialization key.
+
+    A bundle group whose source files are not shipped by the installed package
+    any longer (26.1123.13983.0 dropped the extensionless WSL codex/rg) is
+    reported as [N/A  ] / absent: it is neither missing nor broken, and it does
+    not make the overall verdict degraded.
 
     With -Probe it additionally launches the app (via its AppUserModelId) and
     waits up to -ProbeSeconds for a visible main window. If no window appears it
@@ -72,12 +77,15 @@ foreach ($c in $health.Components) {
         "missing" { "MISS " }
         "partial" { "PART " }
         "error"   { "ERR  " }
+        # 本版 MSIX 不再随包提供这组资源（26.1123 起没有 WSL 侧的 codex / rg）。
+        # 它不是缺失，也不是故障，所以既不补充残留数量，也不把结论拖成 degraded。
+        "absent"  { "N/A  " }
         default   { "?    " }
     }
     $extra = ""
-    if ($c.State -ne "ok") { $extra = "  <- staging/repair leftovers: {0}" -f $c.StagingCount }
+    if ($c.State -ne "ok" -and $c.State -ne "absent") { $extra = "  <- staging/repair leftovers: {0}" -f $c.StagingCount }
     Write-Host ("[{0}] {1,-12} {2}{3}" -f $symbol, $c.Name, $c.Path, $extra)
-    if ($c.State -ne "ok") { $overall = "degraded" }
+    if ($c.State -ne "ok" -and $c.State -ne "absent") { $overall = "degraded" }
 }
 
 Write-Host ("Plugins  : {0}" -f $(if ($health.PluginsMaterialized) { "materialized" } else { "NOT materialized (bundled plugins stale)" }))

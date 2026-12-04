@@ -79,6 +79,7 @@ const STATE_TEXT: Record<string, string> = {
   missing: "缺失",
   partial: "不完整",
   error: "异常",
+  absent: "本版未提供",
   unknown: "未知",
 };
 

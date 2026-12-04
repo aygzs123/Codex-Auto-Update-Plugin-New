@@ -17,8 +17,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 /**
  * 健康诊断。
  *
- * 数据全部来自 check-codex-desktop-health.ps1 的真实输出（五个资源副本目录 +
- * 插件物化状态），不是静态文案。窗口探测会真正启动 Codex 并等主窗口出现，是唯一
+ * 数据全部来自 check-codex-desktop-health.ps1 的真实输出（资源副本目录 +
+ * 插件物化状态；本版未随包提供的那几组会标记为 absent 并跳过），不是静态文案。窗口探测会真正启动 Codex 并等主窗口出现，是唯一
  * 能直接复现「进程在跑但没有窗口」那个官方 bug 的手段。
  *
  * 视觉上从一个环形开始：用户最先要知道的是「几项里几项好」，然后才是逐项细节。
@@ -56,8 +56,12 @@ export function HealthPanel({
   }, [repairing]);
 
   const components = health?.components ?? [];
-  const okCount = components.filter((component) => component.state === "ok").length;
-  const total = components.length;
+  // absent = 本版 MSIX 不再随包提供（26.1123 起没有 WSL 侧副本）。它不参与
+  // 「几项完整」的计数，也不出现在列表里：列一个永远修不了、也不该修的项目只会添乱。
+  const relevant = components.filter((component) => component.state !== "absent");
+  const absentCount = components.length - relevant.length;
+  const okCount = relevant.filter((component) => component.state === "ok").length;
+  const total = relevant.length;
   const ratio = total > 0 ? okCount / total : 0;
   const overall = health?.overall ?? "unknown";
 
@@ -88,7 +92,7 @@ export function HealthPanel({
               ? health.installed
                 ? "启动所需资源副本的完整性。窗口自检会真正启动 Codex 并等待主窗口出现。"
                 : "尚未检测到已安装的 Codex Desktop，安装后再运行自检。"
-              : "运行一次健康自检，读取本机五个资源副本的状态。"}
+              : "运行一次健康自检，读取本机资源副本的状态。"}
           </p>
         </div>
         <div className="verdict-aside">
@@ -106,7 +110,7 @@ export function HealthPanel({
         </div>
       </div>
 
-      {health?.installed && components.length > 0 && (
+      {health?.installed && relevant.length > 0 && (
         <>
           <div className="section-head">
             <h3>
@@ -115,7 +119,7 @@ export function HealthPanel({
             <span className="sub">本机实时数据</span>
           </div>
           <div className="comp-list card">
-            {components.map((component) => (
+            {relevant.map((component) => (
               <div className={`comp health-row ${component.state}`} data-state={component.state} key={component.name}>
                 <span className="health-dot" />
                 <div className="health-labels">
@@ -131,6 +135,9 @@ export function HealthPanel({
               </div>
             ))}
           </div>
+          {absentCount > 0 && (
+            <p className="field-help">本版 Codex 未随包提供 {absentCount} 组资源副本，已跳过。</p>
+          )}
         </>
       )}
 

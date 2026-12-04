@@ -315,6 +315,18 @@ function Get-CodexRelocationHealth {
     )
 
     $components = foreach ($spec in $specs) {
+        # 这一版 MSIX 是否还随包提供这组资源。26.1123.13983.0 起包内不再带无扩展名的
+        # WSL 侧 codex / rg，硬算 bundle id 会抛「Source file missing」，让整份健康报告
+        # 变成 degraded —— 但既没有东西缺失，也没有东西可修。源文件一个都不在 = 本版
+        # 不提供，报 absent；只缺一部分 = 包本身不完整，仍然按 error 报出来。
+        $shipped = @($spec.Rel | Where-Object {
+                Test-Path -LiteralPath (Join-Path $spec.Root ($_ -replace '/', '\'))
+            })
+        if ($shipped.Count -eq 0) {
+            [pscustomobject]@{ Name = $spec.Name; Id = ''; State = 'absent'; Path = ''; StagingCount = 0; Note = 'not shipped in this package' }
+            continue
+        }
+
         $id = $null
         try {
             $id = Get-BundleIdText -Root $spec.Root -RelativePaths $spec.Rel
@@ -342,7 +354,8 @@ function Get-CodexRelocationHealth {
     $pluginsRoot = Join-Path $codexHome '.tmp\bundled-marketplaces\openai-bundled'
     $pluginsMaterialized = Test-Path -LiteralPath (Join-Path $pluginsRoot '.materialization-key')
 
-    $bad = @($components | Where-Object { $_.State -ne 'ok' })
+    # absent 表示「本版包不提供」，既不是缺失也不是故障，不参与结论。
+    $bad = @($components | Where-Object { $_.State -ne 'ok' -and $_.State -ne 'absent' })
     $overall = if ($bad.Count -eq 0) { 'ok' } else { 'degraded' }
 
     [pscustomobject]@{

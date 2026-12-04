@@ -176,6 +176,17 @@ function Materialize-Bundle {
         [string[]]$RelForCopy = $RelForId
     )
 
+    # 这一版 MSIX 是否还随包提供这组资源。26.1123.13983.0 起包内不再带无扩展名的
+    # WSL 侧 codex / rg；没有源文件就没有可复制的东西，跳过这一组而不是让整条脚本
+    # 在算 bundle id 时 exit 1（那会把本来能修的其它组件一起连累掉）。
+    $shipped = @($RelForId | Where-Object {
+            Test-Path -LiteralPath (Join-Path $SrcRoot ($_ -replace '/', '\'))
+        })
+    if ($shipped.Count -eq 0) {
+        Write-Log "[$Name] SKIP (not shipped in this package)"
+        return
+    }
+
     # compute id
     $id = Get-BundleId -Root $SrcRoot -RelativePaths $RelForId
     $finalDir = Join-Path $DestParent $id

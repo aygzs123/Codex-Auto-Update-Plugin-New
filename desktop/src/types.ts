@@ -2,7 +2,8 @@
 // 两边不一致时 TypeScript 会在调用处报错，所以这里保持与主进程字段一一对应。
 
 export interface HealthComponent {
-  state: "ok" | "missing" | "partial" | "error" | "unknown";
+  /** absent = 本版 MSIX 不再随包提供这组资源，不参与完整度计数。 */
+  state: "ok" | "missing" | "partial" | "error" | "absent" | "unknown";
   symbol: string;
   name: string;
   path: string;

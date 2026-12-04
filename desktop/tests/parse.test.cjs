@@ -5,6 +5,8 @@
 // 显示出一片空白才发现。
 
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const {
   parseHealth,
   healthNeedsRepair,
@@ -104,6 +106,55 @@ test("健康输出：各状态符号映射正确", () => {
   // 光是 needsRepair 为 true 证明不了什么 —— 这个夹具四种状态齐全，只要判据里还留着
   // 任何一条「非 ok 就算数」的分支它都会通过。真正钉住收窄的是这一行：只点名 partial 那个。
   assert.deepEqual(healthRepairTargets(health), ["wsl-cli"]);
+});
+
+// 26.1123.13983.0 起 MSIX 不再随包提供 WSL 侧的 codex / rg。脚本对这类资源打印
+// [N/A  ] 且没有目录可报，解析层必须把它收成 absent：既不能当成缺失（会被算进
+// 「几项完整」），也不能触发修复（没有源文件可修）。
+test("健康输出：本版未提供的资源副本解析为 absent，不参与完整度与修复判定", () => {
+  const text = [
+    "Package  : OpenAI.Codex_26.1123.13983.0_x64__abc",
+    "Version  : 26.1123.13983.0",
+    "[OK   ] win-cli      C:\\a",
+    "[OK   ] win-rg       C:\\b",
+    "[N/A  ] wsl-cli      ",
+    "[N/A  ] wsl-rg       ",
+    "[OK   ] cua_node     C:\\e",
+    "Plugins  : materialized",
+    "OVERALL=ok",
+  ].join("\n");
+  const health = parseHealth(text, 0);
+  assert.equal(health.overall, "ok");
+  assert.equal(health.components.length, 5);
+  assert.deepEqual(
+    health.components.map((component) => component.state),
+    ["ok", "ok", "absent", "absent", "ok"],
+  );
+  assert.equal(health.components[2].path, "");
+  assert.equal(healthNeedsRepair(health), false);
+  assert.deepEqual(healthRepairTargets(health), []);
+});
+
+// 兼容性：不能为了新版本把老版本弄坏。判据必须是「这一组源文件在不在包里」，
+// 而不是「名字是不是 wsl-cli」—— 老包（还带 codex / rg）仍走原来的物化路径。
+test("兼容：源文件在就照旧物化，整组都不在才跳过", () => {
+  const root = join(__dirname, "..", "..");
+  const read = (rel) => readFileSync(join(root, rel), "utf8");
+  const psm1 = read(join("plugins", "codex-ms-desktop-updater", "scripts", "CodexStoreUpdater.psm1"));
+  const repair = read(join("docs", "codex-desktop-encrypted-copy-fix", "repair-codex-desktop-bundles.ps1"));
+  const healthScript = read(join("plugins", "codex-ms-desktop-updater", "scripts", "check-codex-desktop-health.ps1"));
+
+  // 两个脚本都用同一个判据：整组源文件一个都没有才算「本版未提供」。
+  assert.match(psm1, /if \(\$shipped\.Count -eq 0\)/);
+  assert.match(repair, /if \(\$shipped\.Count -eq 0\)/);
+  assert.match(repair, /SKIP \(not shipped in this package\)/);
+  // 只要源文件齐，老路径原样保留：仍然按清单算 bundle id 并物化。
+  assert.match(psm1, /Get-BundleIdText -Root \$spec\.Root -RelativePaths \$spec\.Rel/);
+  assert.match(repair, /Get-BundleId -Root \$SrcRoot -RelativePaths \$RelForId/);
+  // absent 不能拖累 OVERALL，也不能把健康脚本的结论改成 degraded。
+  assert.match(psm1, /\$_\.State -ne 'ok' -and \$_\.State -ne 'absent'/);
+  assert.match(healthScript, /\$c\.State -ne "ok" -and \$c\.State -ne "absent"/);
+  assert.match(healthScript, /"absent"\s+\{ "N\/A  " \}/);
 });
 
 test("健康输出：退出码 2 视为未安装，且不解析出组件", () => {

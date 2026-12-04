@@ -103,6 +103,11 @@ wsl-rg   = rg                                                                   
 cua_node = manifest.json, bin/node.exe, bin/node_repl.exe                                                    # 相对 app\resources\cua_node
 ```
 
+> 26.1123.13983.0 起,MSIX 不再随包提供 `wsl-cli` / `wsl-rg` 这两组无扩展名源文件。
+> 健康检查与修复脚本都按「这组源文件是否在包里」判断:整组都在就照旧计算 ID 并物化;
+> 整组都不在就报 `[N/A  ]` / `SKIP (not shipped in this package)`,不参与完整度,
+> 也不阻断其它资源的修复。老版本包(仍带 `codex` / `rg`)的行为完全不变。
+>
 > 本机 26.901 实测 ID(供核对,不要照抄到其它版本):
 >
 > ```text
@@ -111,7 +116,7 @@ cua_node = manifest.json, bin/node.exe, bin/node_repl.exe                       
 > cua_node  = b474a88d5d105afa
 > ```
 
-> **同一算法在本仓库有两份实现,必须逐字节等价。** 健康检查(面板上那五项)用
+> **同一算法在本仓库有两份实现,必须逐字节等价。** 健康检查(面板上的各资源副本)用
 > `plugins/codex-ms-desktop-updater/scripts/CodexStoreUpdater.psm1` 的 `Get-BundleIdText`,
 > 修复脚本用 `docs/codex-desktop-encrypted-copy-fix/repair-codex-desktop-bundles.ps1` 的
 > `Get-BundleId`。**修复脚本物化出来的目录名,必须正好是健康检查去找的那个** —— 两份
