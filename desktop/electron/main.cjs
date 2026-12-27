@@ -18,6 +18,7 @@ const {
 } = require("electron");
 const { createHash } = require("node:crypto");
 const {
+  appendFileSync,
   createReadStream,
   createWriteStream,
   existsSync,
@@ -46,11 +47,81 @@ const { resolveAppMigrationTarget } = require("./app-migration-target.cjs");
 // 由包名推导出的 codex-updater-desktop。
 app.setName("Codex Updater");
 
+// 关闭 GPU 硬件加速，走软件渲染。
+//
+// 2026-12-27 同事机器（Windows 11 24H2，安装在 D:\Codex Updater）的启动日志显示：
+// GPU 子进程连续崩溃 3 次（exitCode=-2147483645，0x80000003 STATUS_BREAKPOINT），
+// 随后 loadFile 报 ERR_FAILED、应用直接退出。常见于虚拟机 / 远程桌面 / 显卡驱动异常
+// 或被安全软件注入的图形栈。这个界面只是表单和卡片，软件渲染完全够用；必须在 ready
+// 之前调用，之后改不了。
+app.disableHardwareAcceleration();
+
+// ---------- 启动诊断日志 ----------
+//
+// 打包版双击启动时没有控制台，主进程里的 console.error 在用户机器上完全看不到：
+// 启动失败留给用户的只剩「窗口闪一下就没了」，同事报障时无从下手。这里把启动的
+// 每个阶段、窗口加载失败、未捕获异常追加到 userData\startup.log，并在启动失败时
+// 弹一个原生错误框；用户把日志发回来就能定位是加载页面失败、单实例退出还是被杀软结束。
+const STARTUP_LOG_LIMIT_BYTES = 256 * 1024;
+
+function startupLogPath() {
+  return join(app.getPath("userData"), "startup.log");
+}
+
+function logStartup(message) {
+  try {
+    mkdirSync(app.getPath("userData"), { recursive: true });
+    appendFileSync(startupLogPath(), `[${new Date().toISOString()}] ${message}\n`, "utf8");
+  } catch {
+    // 日志写不进去不能反过来拖垮启动。
+  }
+}
+
+/** 每次启动开始前裁掉过大的旧日志，保留最近一次出问题时的现场。 */
+function resetStartupLogIfTooLarge() {
+  try {
+    const file = startupLogPath();
+    if (existsSync(file) && statSync(file).size > STARTUP_LOG_LIMIT_BYTES) unlinkSync(file);
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 启动阶段致命错误的统一出口：写日志、弹原生错误框（打包版没有控制台，
+ * 不弹框用户只会看到闪退），再退出。
+ */
+function reportStartupFailure(title, error) {
+  const detail = error && error.stack ? error.stack : String(error);
+  const message = error && error.message ? error.message : String(error);
+  logStartup(`${title}: ${detail}`);
+  console.error(`${title}：`, error);
+  try {
+    dialog.showErrorBox(title, `${message}\n\n启动日志：${startupLogPath()}`);
+  } catch {
+    // 弹框失败也要继续退出，不能卡住进程。
+  }
+}
+
+// unhandledRejection 在 Node 22 默认按未捕获异常处理，最终会走到这里。
+process.on("uncaughtException", (error) => {
+  reportStartupFailure("Codex Updater 遇到未捕获错误", error);
+  app.exit(1);
+});
+
 const isDev = process.argv.includes("--dev") || !app.isPackaged;
 const projectRoot = join(__dirname, "..");
 
 // 开机自启拉起来的那个实例不该弹窗：用户刚开机，屏幕上不该莫名其妙多一个更新器。
 const startHidden = process.argv.includes("--hidden");
+
+resetStartupLogIfTooLarge();
+logStartup(
+  `启动 v${app.getVersion()} electron=${process.versions.electron} node=${process.versions.node} ` +
+    `packaged=${app.isPackaged} platform=${process.platform} arch=${process.arch} ` +
+    `os=${process.getSystemVersion()} pid=${process.pid} exec=${process.execPath} ` +
+    `resources=${process.resourcesPath} argv=${JSON.stringify(process.argv.slice(1))}`,
+);
 
 // 单实例：双击两次任务栏上只该有一份更新器。两个实例能同时点「一键安装」，两条安装链路
 // 会互相踩（一个在装 MSIX，另一个在关 Codex）。
@@ -58,6 +129,7 @@ const startHidden = process.argv.includes("--hidden");
 // 必须在 whenReady 之前拿锁：ready 之后再判，第二个实例可能已经把 PowerShell 拉起来了。
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
+logStartup(`单实例锁：${hasSingleInstanceLock ? "已获得" : "未获得（已有实例在运行，退出）"}`);
 
 // 渲染进程只能触发这些命令，且每个命令的脚本路径都是写死的内置脚本名。
 const allowedCommands = new Set([
@@ -1697,6 +1769,7 @@ async function createWindow() {
   });
 
   mainWindow = window;
+  logStartup(`窗口对象已创建 ${width}x${height} hidden=${startHidden} restore=${restore ? "有" : "无"}`);
   // 新窗口先接上当前的托盘/任务栏状态（有更新时右上角那颗 overlay 角标）。
   applyTrayStatus();
   // 双保险：应用级菜单已清空，这里再把窗口自己的菜单摘掉。
@@ -1709,6 +1782,7 @@ async function createWindow() {
   // 这就是「正常打开 exe 却显示不全」的来源。等窗口已经建在目标屏幕上之后，
   // setBounds 用的才是那块屏幕真实的 DIP 尺寸，所以在这里把矩形钉回去。
   const placed = window.getBounds();
+  logStartup(`窗口初始位置：${JSON.stringify(placed)}`);
   const targetBounds = {
     x: restore ? x : placed.x,
     y: restore ? y : placed.y,
@@ -1727,6 +1801,7 @@ async function createWindow() {
   // 最大化会自己把窗口显示出来；其余情况等尺寸钉好再显示（开机自启的保持隐藏）。
   if (restore && restore.maximized) window.maximize();
   else if (!startHidden) window.show();
+  logStartup(`窗口已显示 hidden=${startHidden} maximized=${window.isMaximized()} minimized=${window.isMinimized()}`);
 
   if (isDev) {
     const command = "npm run dev -- --host 127.0.0.1";
@@ -1739,15 +1814,26 @@ async function createWindow() {
           })
         : spawn("npm", ["run", "dev", "--", "--host", "127.0.0.1"], { cwd: projectRoot, stdio: "ignore" });
     await waitForDevServer("http://127.0.0.1:1420");
+    logStartup("开发服务器就绪，加载 http://127.0.0.1:1420");
     await window.loadURL("http://127.0.0.1:1420");
   } else {
-    await window.loadFile(join(projectRoot, "dist", "index.html"));
+    const indexFile = join(projectRoot, "dist", "index.html");
+    logStartup(`开始加载页面：${indexFile}（存在=${existsSync(indexFile)}）`);
+    await window.loadFile(indexFile);
   }
+  logStartup("页面加载完成");
 
   if (startHidden) ensureTray();
 
   window.webContents.on("did-fail-load", (_event, code, description, url) => {
+    logStartup(`窗口资源加载失败：${description} (${code}) → ${url}`);
     console.error(`窗口资源加载失败：${description} (${code}) → ${url}`);
+  });
+  window.webContents.on("render-process-gone", (_event, details) => {
+    logStartup(`渲染进程退出：reason=${details.reason} exitCode=${details.exitCode}`);
+  });
+  window.webContents.on("preload-error", (_event, preloadPath, error) => {
+    logStartup(`预加载脚本失败：${preloadPath} ${error && error.stack ? error.stack : error}`);
   });
 
   // 最大化状态变化要推给渲染进程，否则最大化按钮的图标不会跟着变成「还原」。
@@ -1798,6 +1884,7 @@ async function createWindow() {
   });
 
   window.on("closed", () => {
+    logStartup("窗口已关闭");
     if (mainWindow === window) mainWindow = null;
   });
 
@@ -1923,6 +2010,7 @@ ipcMain.on("desktop:drag-end", (event) => {
 
 app.whenReady()
   .then(async () => {
+    logStartup("whenReady 开始");
     // 没抢到锁的第二个实例在这里直接收摊。不能只靠上面那句 app.quit()：quit 是异步的，
     // 而这个 then 排在同一轮事件循环里，不挡住的话第二个实例仍会把窗口和 PowerShell 建出来。
     if (!hasSingleInstanceLock) return;
@@ -1946,18 +2034,22 @@ app.whenReady()
     // 那句判断是死代码 —— 脚本真丢了它一声不吭。
     try {
       codex.bundledScript("check-codex-update.ps1");
+      logStartup(`内置脚本检查通过：${join(process.resourcesPath, "scripts")}`);
     } catch (error) {
+      logStartup(`内置脚本缺失：${error.message}`);
       console.error("内置脚本缺失，请重新安装或运行 npm run sync:scripts：", error.message);
     }
     removeApplicationMenu();
+    logStartup("开始创建窗口");
     await createWindow();
+    logStartup("窗口创建完成，进入常驻");
     // 缓存目录可能已经存在（用户以前下载过）。先挂上监听，界面首次扫描之后就能收到
     // 外部删除/新增的通知；目录还不存在时 ensureCacheWatcher 会安静地跳过。
     ensureCacheWatcher();
     applyBackgroundTimer();
   })
   .catch((error) => {
-    console.error("Electron 窗口启动失败：", error);
+    reportStartupFailure("Codex Updater 启动失败", error);
     app.quit();
   });
 
@@ -1981,7 +2073,16 @@ nativeTheme.on("updated", () => {
   }
 });
 
+// Electron 自身或 Chromium 子进程（GPU / 渲染等）异常退出时留下记录。被安全软件结束、
+// 显卡驱动把 GPU 进程打崩这类问题平时完全没有输出，只有这里能看到原因。
+app.on("child-process-gone", (_event, details) => {
+  logStartup(
+    `子进程退出：type=${details.type} reason=${details.reason} exitCode=${details.exitCode} serviceName=${details.serviceName || ""} name=${details.name || ""}`,
+  );
+});
+
 app.on("window-all-closed", () => {
+  logStartup("所有窗口已关闭");
   if (devServer) devServer.kill();
   if (process.platform !== "darwin") app.quit();
 });
@@ -1995,4 +2096,5 @@ app.on("activate", () => {
 // 关窗保护反过来拦下来（明明正在装东西，用户点了退出，反倒弹一个「仍在进行中」）。
 app.on("before-quit", () => {
   isQuitting = true;
+  logStartup("before-quit");
 });
